@@ -1,5 +1,5 @@
 /* eslint-disable max-depth */
-import { commands, ExtensionContext, workspace, tests, Range, Position, Uri, TestRunRequest, TestController, TestRun, DocumentSymbol, TestItem, TestItemCollection, TextDocument, TestRunProfileKind } from 'vscode';
+import { ExtensionContext, workspace, tests, Range, Position, Uri, TestRunRequest, TestController, TestRun, DocumentSymbol, TestItem, TestItemCollection, TextDocument, TestRunProfileKind } from 'vscode';
 import { Range as lspRange, Position as lspPosition } from 'vscode-languageclient';
 import { IVerificationSymbolStatusParams, PublishedVerificationStatus } from '../language/api/verificationSymbolStatusParams';
 import { DafnyLanguageClient } from '../language/dafnyLanguageClient';
@@ -129,7 +129,7 @@ export default class VerificationSymbolStatusView {
     const uri = Uri.parse(params.uri);
     params.uri = uri.toString();
     const document = await workspace.openTextDocument(uri);
-    const rootSymbols = await commands.executeCommand('vscode.executeDocumentSymbolProvider', uri) as DocumentSymbol[] | undefined;
+    const rootSymbols = await this.languageClient.getDocumentSymbols(uri);
     // After this check we may no longer use awaits, because they allow the document to be updated and then our update becomes outdated.
     if((params.version ?? 1) !== document.version) {
       return;

@@ -1,26 +1,14 @@
 {
-  "name": "ide-vscode",
-  "displayName": "Dafny",
-  "description": "Dafny for Visual Studio Code",
+  "name": "dafny-liveshare",
+  "displayName": "Dafny (Live Share)",
+  "description": "Dafny for Visual Studio Code, with verification results shared with Live Share guests. A fork of dafny-lang.ide-vscode 3.5.4.",
   "version": "3.5.4",
-  "publisher": "dafny-lang",
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/dafny-lang/ide-vscode"
-  },
-  "bugs": {
-    "url": "https://github.com/dafny-lang/ide-vscode/issues"
-  },
+  "publisher": "rafesymonds",
   "activationEvents": [
     "onLanguage:dafny",
     "workspaceContains:**/dfyconfig.toml"
   ],
-  "qna": false,
   "license": "MIT",
-  "galleryBanner": {
-    "color": "#FFEC50",
-    "theme": "light"
-  },
   "icon": "logo.png",
   "engines": {
     "vscode": "^1.68.0"
@@ -281,6 +269,11 @@
           "type": "string",
           "default": null,
           "description": "The prefix to use when executing a command in the VS Code terminal. Defaults to & on windows."
+        },
+        "liveshare.extensionPermissions": {
+          "type": "object",
+          "scope": "application",
+          "markdownDescription": "Live Share's allowlist of extensions that may use its extension API. Declared here so Dafny (Live Share) can add itself when you allow it to share verification results with guests. A value here replaces Live Share's built-in list, which is why the built-in entries are copied in. Read by Live Share, not by Dafny."
         }
       }
     },
@@ -328,7 +321,9 @@
     "watch-tests": "tsc -p . -w --outDir out",
     "pretest": "npm run compile-tests && npm run compile && npm run lint",
     "lint": "eslint src --ext ts --max-warnings 0",
-    "test": "node ./out/src/test/runTest.js"
+    "test": "node ./out/src/test/runTest.js",
+    "vsix": "vsce package --allow-missing-repository --baseContentUrl https://github.com/dafny-lang/ide-vscode/blob/v3.5.4/ --baseImagesUrl https://github.com/dafny-lang/ide-vscode/raw/v3.5.4/ -o dafny-liveshare.vsix",
+    "test-liveshare": "npm run compile-tests && npm run compile && node test/liveshare/run.js"
   },
   "devDependencies": {
     "@types/glob": "^7.1.4",
@@ -341,6 +336,7 @@
     "@typescript-eslint/eslint-plugin": "^4.31.1",
     "@typescript-eslint/parser": "^4.31.1",
     "@vscode/test-electron": "^2.5.2",
+    "@vscode/vsce": "^3.9.2",
     "eslint": "^7.32.0",
     "glob": "^7.1.7",
     "mocha": "^11.7.5",
@@ -357,12 +353,7 @@
     "proxyquire": "^2.1.3",
     "vscode-languageclient": "^9.0.0",
     "vscode-uri": "^3.0.2",
+    "vsls": "^1.0.4753",
     "which": "^2.0.2"
-  },
-  "__metadata": {
-    "id": "36e6ec4b-cd6e-4792-8088-91e0631e4b3d",
-    "publisherDisplayName": "dafny-lang",
-    "publisherId": "77351d22-0a7b-4a0a-b0dc-d10fc29768e1",
-    "isPreReleaseVersion": false
   }
 }

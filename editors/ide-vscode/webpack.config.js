@@ -34,7 +34,11 @@ const extensionConfig = {
   },
   resolve: {
     // support reading TypeScript and JavaScript files, 📖 -> https://github.com/TypeStrong/ts-loader
-    extensions: ['.ts', '.js']
+    extensions: ['.ts', '.js'],
+    alias: {
+      // vsls ships vscode.ts next to vscode.js, and the .ts extension above would pick the source.
+      'vsls/vscode$': path.resolve(__dirname, 'node_modules/vsls/vscode.js')
+    }
   },
   module: {
     rules: [

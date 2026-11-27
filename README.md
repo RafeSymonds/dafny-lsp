@@ -67,9 +67,14 @@ verification status in the gutter, and adds these commands: `Dafny: Verify File`
 `Dafny: Verify Declaration at Cursor`, `Dafny: Cancel Verification`,
 `Dafny: Restart Language Server`.
 
-If the official Dafny extension (`dafny-lang.ide-vscode`) is enabled, this one
+If the official Dafny extension (`dafny-lang.ide-vscode`) or its Live Share fork
+(`rafesymonds.dafny-liveshare`, in `editors/ide-vscode`) is enabled, this one
 leaves diagnostics, verification and the gutter to it and hides its verification
 commands. Completion, navigation, hover and symbols still come from dafny-lsp.
+
+The official extension's verification tree (Testing view), gutter and status bar
+do not reach Live Share guests. The fork relays them from the host. See
+`editors/ide-vscode/README.md`.
 
 ## Settings
 

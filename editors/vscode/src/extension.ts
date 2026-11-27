@@ -12,9 +12,10 @@ import {
 let client: LanguageClient | undefined;
 let gutter: Gutter | undefined;
 
-const OFFICIAL_EXTENSION = 'dafny-lang.ide-vscode';
+/** The official Dafny extension and its Live Share fork in editors/ide-vscode. */
+const OFFICIAL_EXTENSIONS = ['dafny-lang.ide-vscode', 'rafesymonds.dafny-liveshare'];
 
-/** True when the official Dafny extension is enabled. It then owns diagnostics,
+/** True when the official Dafny extension or its fork is enabled. It then owns diagnostics,
  * verification and the gutter, and this extension only adds editor features. */
 let deferToOfficial = false;
 
@@ -157,7 +158,7 @@ async function runServerCommand(command: string, withPosition: boolean): Promise
 }
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
-  deferToOfficial = vscode.extensions.getExtension(OFFICIAL_EXTENSION) !== undefined;
+  deferToOfficial = OFFICIAL_EXTENSIONS.some((id) => vscode.extensions.getExtension(id) !== undefined);
   await vscode.commands.executeCommand('setContext', 'dafny-lsp.deferToOfficial', deferToOfficial);
   gutter = new Gutter(context);
   context.subscriptions.push(

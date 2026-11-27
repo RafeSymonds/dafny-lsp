@@ -1,4 +1,61 @@
-# Dafny for Visual Studio Code
+# Dafny for Visual Studio Code (Live Share fork)
+
+This is [dafny-lang/ide-vscode](https://github.com/dafny-lang/ide-vscode) 3.5.4 (commit
+`c3461c4`) with Live Share support. Its extension id is `rafesymonds.dafny-liveshare`. It will not
+start while the official extension (`dafny-lang.ide-vscode`) is enabled, so disable or uninstall
+that one first.
+
+## Live Share
+
+Live Share forwards hover, diagnostics, symbols and completion from the host to guests, but not
+Dafny's own messages. With the official extension a guest gets no verification tree in the
+Testing view, no gutter icons and no verification status. This fork relays them:
+
+- The host's extension sends the Dafny server's symbol status, gutter, ghost and compilation
+  status notifications to guests over a Live Share shared service
+  (`src/liveshare/liveShareBridge.ts`). A guest that opens a file gets the latest status first.
+- A guest's verify, cancel and verification trace requests for shared files go to the host's
+  server. Running a declaration from the guest's Testing view verifies it on the host.
+- A guest window runs no Dafny server of its own and needs neither .NET nor Dafny.
+
+The host and every guest must run this extension.
+
+The first time you host a session, the extension asks to add itself to Live Share's allowlist of
+extensions that may share data with guests. Live Share ships that list and only reads a local
+override from the `liveshare.extensionPermissions` user setting. Choosing Allow writes that
+setting with Live Share's built-in entries plus `"rafesymonds.dafny-liveshare": ["shareServices"]`.
+
+Build and install:
+
+```sh
+npm install
+npm run vsix
+code --uninstall-extension dafny-lang.ide-vscode
+code --install-extension dafny-liveshare.vsix
+```
+
+Test (needs VS Code in `/Applications` and `dafny` at `/opt/homebrew/bin/dafny`, or set
+`DAFNY_SERVER_OVERRIDE`):
+
+```sh
+npm run test-liveshare
+```
+
+The test runs the extension in VS Code three times. `loopback` verifies a file with the real
+Dafny server and relays it to a `vsls:` copy of the file through an in-process stand-in for Live
+Share. `guest` opens a Live Share guest window with no local server. `permission` checks that
+the installed Live Share extension refuses `shareService` before the allowlist entry and allows
+it after.
+
+It was also tried in a real session: host in VS Code for the web (`code serve-web`), anonymous
+guest in VS Code desktop. The guest's Testing view, gutter and status bar followed the host's
+results, edits from the guest were re-verified on the host, and Run from the guest's Testing view
+verified on the host. A guest in `code serve-web` could not join, because Live Share's own guest
+code fails there.
+
+The rest of this file is the upstream README.
+
+## Dafny for Visual Studio Code
 
 This extension supports Dafny version 3 and beyond. If you require _Dafny 2_ support, consider using the [legacy extension](https://marketplace.visualstudio.com/items?itemName=correctnessLab.dafny-vscode-legacy).
 

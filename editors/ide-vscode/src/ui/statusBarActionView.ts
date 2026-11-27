@@ -1,13 +1,8 @@
 import { window, commands, ExtensionContext } from 'vscode';
 import { DafnyCommands } from '../commands';
 import * as vscode from 'vscode';
-import { chdir as processChdir, cwd as processCwd } from 'process';
-import * as fs from 'fs';
-import { promisify } from 'util';
 import CompilationStatusView from './compilationStatusView';
 import { Messages } from './messages';
-
-const readFileAsync = promisify(fs.readFile);
 
 export const fileIssueURL = async (dafnyVersion: string, context: ExtensionContext): Promise<string> => 'https://github.com/dafny-lang/ide-vscode/issues/new?title='
 + encodeURIComponent('Verification issue')
@@ -97,16 +92,10 @@ export default class StatusBarActionView {
 }
 
 
+// Kept async so fileIssueURL is unchanged.
+// eslint-disable-next-line @typescript-eslint/require-await
 async function getExtensionVersion(context: ExtensionContext): Promise<string> {
-  const regex = /^.*dafny-lang.ide-vscode-(\d+.\d+.\d+).*$/;
-  const versionNumber = context.extensionPath.replace(regex, '$1');
-  if(versionNumber === context.extensionPath) {
-    const prevDir = processCwd();
-    processChdir(context.extensionPath);
-    const commit = await readFileAsync('.git/refs/heads/master');
-    processChdir(prevDir);
-    return `(local) https://github.com/dafny-lang/ide-vscode/commit/${commit}`;
-  } else {
-    return versionNumber;
-  }
+  // Upstream parsed the version from a dafny-lang.ide-vscode-X.Y.Z install folder and otherwise
+  // read .git/refs/heads/master, which throws for this fork's install folder.
+  return `${context.extension.packageJSON.version as string} (${context.extension.id})`;
 }
