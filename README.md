@@ -53,32 +53,31 @@ client:exec_cmd({
 
 ## VS Code
 
+Needs Rust, Node.js and the .NET 8 (or later) runtime.
+
 ```sh
-cargo build --release
 cd editors/vscode
 npm install
-mkdir -p server && cp ../../target/release/dafny-lsp server/
-npm run package
+npm run vsix
 code --install-extension dafny-lsp.vsix
 ```
 
-The extension bundles the server binary, adds syntax highlighting, draws the
-verification status in the gutter, and adds these commands: `Dafny: Verify File`,
-`Dafny: Verify Declaration at Cursor`, `Dafny: Cancel Verification`,
-`Dafny: Restart Language Server`.
+The extension is the official Dafny extension with dafny-lsp built in. Verification (Testing
+view, gutter, status bar) comes from the Dafny language server. Completion, navigation and hover
+come from dafny-lsp. Both work for Live Share guests, and everyone in the session needs this
+extension.
 
-If the official Dafny extension (`dafny-lang.ide-vscode`) or its Live Share fork
-(`rafesymonds.dafny-liveshare`, in `editors/ide-vscode`) is enabled, this one
-leaves diagnostics, verification and the gutter to it and hides its verification
-commands. Completion, navigation, hover and symbols still come from dafny-lsp.
+On first start the extension downloads Dafny 4.11.0. To use an installed `dafny` instead, set
+`dafny.cliPath`.
 
-The official extension's verification tree (Testing view), gutter and status bar
-do not reach Live Share guests. The fork relays them from the host. See
-`editors/ide-vscode/README.md`.
+Uninstall the official Dafny extension first (`code --uninstall-extension dafny-lang.ide-vscode`),
+and `rafesymonds.dafny-liveshare` if you installed it. Details are in
+`editors/vscode/README.md`.
 
 ## Settings
 
-Neovim passes these in `init_options`. VS Code reads them from the `dafny-lsp.*`
+Neovim passes these in `init_options`. The VS Code extension runs dafny-lsp with
+`diagnostics` off and leaves verification to the Dafny language server, which uses the `dafny.*`
 settings.
 
 | Setting                 | Default   | Meaning |
@@ -134,10 +133,10 @@ cargo run --release --example sexp -- file.dfy                  # print the tree
 cargo run --release --example def_at -- file.dfy LINE COL       # definition targets at a position
 ```
 
-The VS Code extension has an integration test. It opens `test/fixture` in the
-installed VS Code with an empty profile, so other extensions and settings are not
-loaded, and prints what each provider returned:
+The VS Code extension has an integration test. It runs the extension in the installed VS Code
+with an empty profile, verifies a file, checks dafny-lsp's completion, and relays the results to a
+simulated Live Share guest:
 
 ```sh
-cd editors/vscode && npm test
+cd editors/vscode && npm run test-liveshare
 ```

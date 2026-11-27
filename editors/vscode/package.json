@@ -1,20 +1,111 @@
 {
   "name": "dafny-lsp",
   "displayName": "Dafny (dafny-lsp)",
-  "description": "Dafny support backed by dafny-lsp: diagnostics and verification from the dafny CLI, plus completion, navigation and hover.",
-  "version": "0.1.0",
+  "description": "Dafny for Visual Studio Code: verification from the Dafny language server, completion, navigation and hover from dafny-lsp, and verification results shared with Live Share guests. Based on dafny-lang.ide-vscode 3.5.4.",
+  "version": "3.5.4",
   "publisher": "rafesymonds",
-  "author": "Rafe Symonds",
+  "activationEvents": [
+    "onLanguage:dafny",
+    "workspaceContains:**/dfyconfig.toml"
+  ],
   "license": "MIT",
+  "icon": "logo.png",
   "engines": {
-    "vscode": "^1.82.0"
+    "vscode": "^1.68.0"
   },
   "categories": [
     "Programming Languages"
   ],
-  "main": "./out/extension.js",
-  "activationEvents": [],
+  "main": "./dist/extension.js",
   "contributes": {
+    "submenus": [
+      {
+        "id": "dafny.context",
+        "label": "Dafny"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "when": "editorTextFocus && editorLangId == dafny",
+          "submenu": "dafny.context",
+          "group": "7_Dafny@5"
+        }
+      ],
+      "dafny.context": [
+        {
+          "when": "editorTextFocus && editorLangId == dafny",
+          "command": "dafny.build",
+          "group": "7_Dafny@5"
+        },
+        {
+          "when": "editorTextFocus && editorLangId == dafny",
+          "command": "dafny.buildCustomArgs",
+          "group": "7_Dafny@6"
+        },
+        {
+          "when": "editorTextFocus && editorLangId == dafny",
+          "command": "dafny.run",
+          "group": "7_Dafny@7"
+        },
+        {
+          "when": "editorTextFocus && editorLangId == dafny",
+          "command": "dafny.test",
+          "group": "7_Dafny@8"
+        },
+        {
+          "when": "editorTextFocus && editorLangId == dafny && dafny.verificationTraceMenu.CanShowVerificationTrace",
+          "command": "dafny.showVerificationTrace",
+          "group": "7_Dafny@1"
+        },
+        {
+          "when": "editorTextFocus && editorLangId == dafny && !dafny.verificationTraceMenu.CanShowVerificationTrace",
+          "command": "dafny.hideVerificationTrace",
+          "group": "7_Dafny@2"
+        },
+        {
+          "when": "editorTextFocus && editorLangId == dafny",
+          "command": "dafny.copyVerificationTrace",
+          "group": "7_Dafny@2"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "dafny.build",
+        "key": "ctrl+shift+b",
+        "mac": "⇧⌘B",
+        "when": "editorTextFocus && editorLangId == dafny"
+      },
+      {
+        "command": "dafny.run",
+        "key": "f5",
+        "mac": "f5",
+        "when": "editorTextFocus && editorLangId == dafny"
+      },
+      {
+        "command": "dafny.test",
+        "key": "shift+f5",
+        "mac": "⇧f5",
+        "when": "editorTextFocus && editorLangId == dafny"
+      },
+      {
+        "command": "dafny.buildCustomArgs",
+        "key": "f6",
+        "mac": "f6",
+        "when": "editorTextFocus && editorLangId == dafny"
+      },
+      {
+        "command": "dafny.showVerificationTrace",
+        "key": "f7",
+        "when": "editorTextFocus && editorLangId == dafny"
+      },
+      {
+        "command": "dafny.hideVerificationTrace",
+        "key": "f8",
+        "when": "editorTextFocus && editorLangId == dafny"
+      }
+    ],
     "languages": [
       {
         "id": "dafny",
@@ -26,129 +117,250 @@
           ".dfy",
           ".dfyi"
         ],
-        "configuration": "./language-configuration.json"
+        "configuration": "./dafny-language-configuration.json"
       }
     ],
     "grammars": [
       {
         "language": "dafny",
-        "scopeName": "source.dafny",
-        "path": "./syntaxes/dafny.tmLanguage.json"
+        "scopeName": "text.dfy.dafny",
+        "path": "./syntaxes/Dafny.tmLanguage"
       }
     ],
-    "commands": [
-      {
-        "command": "dafny-lsp.verifyFile",
-        "title": "Verify File",
-        "category": "Dafny"
-      },
-      {
-        "command": "dafny-lsp.verifyCursor",
-        "title": "Verify Declaration at Cursor",
-        "category": "Dafny"
-      },
-      {
-        "command": "dafny-lsp.cancelVerification",
-        "title": "Cancel Verification",
-        "category": "Dafny"
-      },
-      {
-        "command": "dafny-lsp.restart",
-        "title": "Restart Language Server",
-        "category": "Dafny"
-      }
-    ],
-    "menus": {
-      "commandPalette": [
-        {
-          "command": "dafny-lsp.verifyFile",
-          "when": "editorLangId == dafny && !dafny-lsp.deferToOfficial"
-        },
-        {
-          "command": "dafny-lsp.verifyCursor",
-          "when": "editorLangId == dafny && !dafny-lsp.deferToOfficial"
-        },
-        {
-          "command": "dafny-lsp.cancelVerification",
-          "when": "editorLangId == dafny && !dafny-lsp.deferToOfficial"
-        }
-      ]
-    },
     "configuration": {
-      "title": "Dafny (dafny-lsp)",
+      "type": "object",
+      "title": "Dafny extension configuration",
       "properties": {
-        "dafny-lsp.serverPath": {
+        "dafny.automaticVerification": {
           "type": "string",
-          "default": "",
-          "description": "Path to the dafny-lsp executable. When empty, the binary bundled with the extension is used, then ~/.cargo/bin/dafny-lsp, then dafny-lsp on PATH."
+          "default": "onchange",
+          "enum": [
+            "never",
+            "onchange",
+            "onsave"
+          ],
+          "description": "When Dafny should run verification automatically (requires restart). Notes:\n* If set on 'never', it is always possible to trigger verification of individual declarations manually using the test interface of VSCode if the option 'Display Verification As Tests' is checked\n* In any case but especially if using 'onchange', with versions of Dafny published after June 11, 2023, you can use the `{:only}` attribute on assertions and declarations to restrict verification temporarily"
         },
-        "dafny-lsp.dafnyPath": {
-          "type": "string",
-          "default": "dafny",
-          "description": "Path to the dafny executable used for diagnostics and verification."
+        "dafny.verificationTimeLimit": {
+          "type": "number",
+          "default": "20",
+          "description": "Maximum number of time in seconds to verify a document, 0=infinite (requires restart)"
         },
-        "dafny-lsp.verifyOn": {
+        "dafny.verificationVirtualCores": {
+          "type": "number",
+          "default": "0",
+          "description": "Maximum number of virtual cores that may be used for verification, 0=auto (requires restart)"
+        },
+        "dafny.verificationCachingPolicy": {
           "type": "string",
           "enum": [
-            "change",
-            "save",
-            "never"
+            "No caching",
+            "Basic caching",
+            "Advanced caching"
           ],
           "enumDescriptions": [
-            "Verify after each edit (debounced).",
-            "Type check after each edit, verify when the file is opened or saved.",
-            "Type check only. Verify with the Dafny: Verify commands."
+            "Reverifies the whole file after each change",
+            "Keeps a per-procedure cache of verification results",
+            "Keeps a per-assertion cache of verification results"
           ],
-          "default": "save",
-          "description": "When to run the verifier."
+          "default": "No caching",
+          "description": "EXPERIMENTAL: How Dafny reuses previous verification results as a source file is being edited (requires restart)."
         },
-        "dafny-lsp.debounceMs": {
-          "type": "number",
-          "default": 300,
-          "description": "Delay after the last edit before dafny runs."
+        "dafny.markGhostStatements": {
+          "type": "boolean",
+          "default": "true",
+          "description": "Mark ghost statements in the code (requires restart and Dafny 3.4.0+)"
         },
-        "dafny-lsp.verificationTimeLimit": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "default": null,
-          "description": "Seconds per assertion batch (--verification-time-limit). Null uses dafny's default."
+        "dafny.displayGutterStatus": {
+          "type": "boolean",
+          "default": "true",
+          "description": "Display verification status in the gutter (requires restart and Dafny 3.7.0+)"
         },
-        "dafny-lsp.cores": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null,
-          "description": "Number of cores or a percentage such as \"50%\" (--cores). Null uses dafny's default."
+        "dafny.displayVerificationAsTests": {
+          "type": "boolean",
+          "default": "true",
+          "description": "Display verification status both in the test panel, and as actionable buttons next to top-level symbols in the editor (requires restart and Dafny 3.8.1+)"
         },
-        "dafny-lsp.extraArgs": {
+        "dafny.dafnyPlugins": {
           "type": "array",
           "items": {
             "type": "string"
           },
           "default": [],
-          "description": "Extra arguments passed to every dafny run."
+          "description": "(Deprecated, use repeated --plugin:<path> in Language Server Launch Args) Absolute paths to assemblies to be used as plugins (requires restart and Dafny 3.4.0+).\nExample 1: /user/home/dafnyplugin.dll\nExample 2: /user/home/dafnyplugin.dll,oneArgument\nExample 3: /user/home/dafnyplugin.dll,\"argument with space and \\\" escaped quote\" secondArgument"
+        },
+        "dafny.dafnyServerArguments": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Optional array of strings to use an options when starting 'dafny server', the language server that powers this extension. Only works if the Dafny version is 3.10 or greater. Available options can be seen using 'dafny server --help'. Note that for project specific options, it is better to configure them in a Dafny project file, which the Dafny extension then automatically finds and uses."
+        },
+        "dafny.cliPath": {
+          "type": "string",
+          "default": null,
+          "description": "Path to Dafny.exe, Dafny.dll or a Dafny executable. Only used when 'custom' is the chosen Dafny version. The Dafny version must be 3.10 or greater."
+        },
+        "dafny.compilerOutputDir": {
+          "type": "string",
+          "default": "bin",
+          "description": "Absolute or relative path to the compilation output directory."
+        },
+        "dafny.dafnyRunArguments": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Optional array of strings to pass as options when invoking `dafny run` and `dafny build`. Available options can be seen using 'dafny run --help'"
+        },
+        "dafny.version": {
+          "type": "string",
+          "enum": [
+            "latest stable release",
+            "4.11.0",
+            "4.10.0",
+            "4.9.1",
+            "4.9.0",
+            "4.8.1",
+            "4.8.0",
+            "4.7.0",
+            "4.6.0",
+            "4.5.0",
+            "4.4.0",
+            "4.3.0",
+            "4.2.0",
+            "4.1.0",
+            "4.0.0",
+            "3.13.1",
+            "3.12.0",
+            "3.11.0",
+            "3.10.0",
+            "3.9.1",
+            "3.9.0",
+            "3.8.1",
+            "3.8.0",
+            "3.7.3",
+            "3.6.0",
+            "3.5.0",
+            "3.4.2",
+            "3.3.0",
+            "3.2.0",
+            "custom",
+            "latest nightly"
+          ],
+          "default": "latest stable release",
+          "description": "The preferred Dafny version to use (requires restart). Select 'custom' and configure the option 'Cli Path' to use the Dafny binary at that location."
+        },
+        "dafny.dotnetExecutablePath": {
+          "type": "string",
+          "description": "The absolute path of the dotnet binary. Only necessary if dotnet is not in system PATH (you'll get an error if that's the case)."
+        },
+        "dafny.colorVerificationTrace": {
+          "type": "object",
+          "default": {
+            "backgroundColor": null,
+            "fontColor": null
+          },
+          "description": "Customize the color (HEX) of failing contexts. There are two default colors: for dark theme (#0d47a1, #e3f2fd) and light theme (#bbdefb, #102027). This color setting will override both defaults."
+        },
+        "dafny.terminalCommandPrefix": {
+          "type": "string",
+          "default": null,
+          "description": "The prefix to use when executing a command in the VS Code terminal. Defaults to & on windows."
+        },
+        "liveshare.extensionPermissions": {
+          "type": "object",
+          "scope": "application",
+          "markdownDescription": "Live Share's allowlist of extensions that may use its extension API. Declared here so this extension can add itself when you allow it to share verification results with guests. A value here replaces Live Share's built-in list, which is why the built-in entries are copied in. Read by Live Share, not by Dafny."
+        },
+        "dafny-lsp.serverPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Path to the dafny-lsp executable. When empty, the binary bundled with the extension is used, then ~/.cargo/bin/dafny-lsp, then dafny-lsp on PATH."
         }
       }
-    }
+    },
+    "commands": [
+      {
+        "command": "dafny.build",
+        "title": "Dafny: Build"
+      },
+      {
+        "command": "dafny.buildCustomArgs",
+        "title": "Dafny: Build with Custom Arguments"
+      },
+      {
+        "command": "dafny.test",
+        "title": "Dafny: Test"
+      },
+      {
+        "command": "dafny.run",
+        "title": "Dafny: Run"
+      },
+      {
+        "command": "dafny.showVerificationTrace",
+        "title": "Dafny: Show verification trace (experimental)"
+      },
+      {
+        "command": "dafny.hideVerificationTrace",
+        "title": "Dafny: Hide verification trace (experimental)"
+      },
+      {
+        "command": "dafny.copyVerificationTrace",
+        "title": "Dafny: Copy verification trace as Dafny (experimental)"
+      },
+      {
+        "command": "dafny.restartServer",
+        "title": "Dafny: Restart server"
+      }
+    ]
   },
   "scripts": {
-    "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --outfile=out/extension.js",
-    "check": "tsc --noEmit",
-    "test": "npm run build && node test/run.js",
-    "package": "npm run build && vsce package --allow-missing-repository --skip-license -o dafny-lsp.vsix"
-  },
-  "dependencies": {
-    "vscode-languageclient": "^9.0.1"
+    "vscode:prepublish": "npm run package",
+    "compile": "webpack",
+    "watch": "webpack --watch",
+    "package": "webpack --mode production --devtool hidden-source-map",
+    "server": "cargo build --release --manifest-path ../../Cargo.toml && mkdir -p server && cp ../../target/release/dafny-lsp server/",
+    "vsix": "npm run server && vsce package --allow-missing-repository --baseContentUrl https://github.com/dafny-lang/ide-vscode/blob/v3.5.4/ --baseImagesUrl https://github.com/dafny-lang/ide-vscode/raw/v3.5.4/ -o dafny-lsp.vsix",
+    "compile-tests": "tsc -p . --outDir out",
+    "watch-tests": "tsc -p . -w --outDir out",
+    "pretest": "npm run compile-tests && npm run compile && npm run lint",
+    "lint": "eslint src --ext ts --max-warnings 0",
+    "test": "node ./out/src/test/runTest.js",
+    "test-liveshare": "npm run server && npm run compile-tests && npm run compile && node test/liveshare/run.js"
   },
   "devDependencies": {
-    "@types/node": "^20.11.0",
-    "@types/vscode": "^1.82.0",
-    "@vscode/test-electron": "^2.4.1",
-    "@vscode/vsce": "^3.2.1",
-    "esbuild": "^0.24.0",
-    "typescript": "^5.6.0"
+    "@types/glob": "^7.1.4",
+    "@types/mocha": "^9.1.0",
+    "@types/node": "^16.11.43",
+    "@types/promise.any": "^2.0.0",
+    "@types/proxyquire": "^1.3.28",
+    "@types/vscode": "^1.68.0",
+    "@types/which": "^2.0.1",
+    "@typescript-eslint/eslint-plugin": "^4.31.1",
+    "@typescript-eslint/parser": "^4.31.1",
+    "@vscode/test-electron": "^2.5.2",
+    "@vscode/vsce": "^3.9.2",
+    "eslint": "^7.32.0",
+    "glob": "^7.1.7",
+    "mocha": "^11.7.5",
+    "ts-loader": "^9.2.5",
+    "typescript": "^4.4.3",
+    "webpack": "^5.106.2",
+    "webpack-cli": "^4.10.0"
+  },
+  "dependencies": {
+    "cross-fetch": "^3.1.5",
+    "extract-zip": "^2.0.1",
+    "got": "^11.8.2",
+    "promise.any": "^2.0.2",
+    "proxyquire": "^2.1.3",
+    "vscode-languageclient": "^9.0.0",
+    "vscode-uri": "^3.0.2",
+    "vsls": "^1.0.4753",
+    "which": "^2.0.2"
   }
 }

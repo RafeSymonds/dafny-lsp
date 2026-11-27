@@ -7,7 +7,7 @@ const bridge = require('../../out/src/liveshare/liveShareBridge.js');
 
 const mode = process.env.DAFNY_TEST_MODE;
 const fixture = process.env.DAFNY_TEST_FIXTURE;
-const ExtensionId = 'rafesymonds.dafny-liveshare';
+const ExtensionId = 'rafesymonds.dafny-lsp';
 const SymbolStatus = 'dafny/textDocument/symbolStatus';
 const Status = { Stale: 0, Queued: 1, Running: 2, Error: 4, Correct: 5 };
 
@@ -190,6 +190,17 @@ async function loopback(result) {
   // symbols as stale (not verified).
   await until(() => hostStatus?.namedVerifiables.length > 0, 120000, 'host symbol status');
   check(result, 'host statuses', true, hostStatus.namedVerifiables.map(v => v.status));
+
+  // dafny-lsp runs next to the Dafny server. Its symbols must not reach the Testing view.
+  check(result, 'dafny-lsp running', runtime.dafnyLsp?.isRunning() === true, runtime.dafnyLsp?.isRunning());
+  const statement = hostDocument.positionAt(hostDocument.getText().indexOf('y := x + x'));
+  const completion = await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', localUri, statement);
+  const labels = completion.items.map(item => (typeof item.label === 'string' ? item.label : item.label.label));
+  check(result, 'completion from dafny-lsp', labels.includes('assert') && labels.includes('Twice'),
+    [ 'assert', 'Abs', 'Twice', 'x', 'y' ].filter(label => labels.includes(label)));
+  await until(() => testItems().some(item => item.uri?.scheme === 'file'), 10000, 'host Testing view items');
+  const hostItems = testItems().filter(item => item.uri?.scheme === 'file').map(item => item.label);
+  check(result, 'host Testing view items', JSON.stringify(hostItems) === JSON.stringify([ 'Abs', 'Twice' ]), hostItems);
   const describeSymbols = symbols => (symbols ?? []).map(s => `${s.name} ${JSON.stringify(s.selectionRange)}`);
   result.hostSymbols = describeSymbols(await vscode.commands.executeCommand('vscode.executeDocumentSymbolProvider', localUri));
 
@@ -257,6 +268,7 @@ async function guestOnly(result) {
   check(result, 'extension active', runtime !== undefined, runtime !== undefined);
   check(result, 'guest window detected', runtime.liveShareGuest === true, runtime.liveShareGuest);
   check(result, 'local server running', !runtime.client.isRunning(), runtime.client.isRunning());
+  check(result, 'dafny-lsp not started', runtime.dafnyLsp === undefined, runtime.dafnyLsp !== undefined);
 
   // A fake host. Its versions are far from the guest's, as they would be in a real session.
   const fake = fakeLiveShare();

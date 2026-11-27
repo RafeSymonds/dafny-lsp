@@ -1,4 +1,4 @@
-import { Disposable, Uri, Diagnostic, EventEmitter, Event, commands, DocumentSymbol } from 'vscode';
+import { Disposable, Uri, Diagnostic, EventEmitter, Event, DocumentSymbol } from 'vscode';
 import { DocumentSymbol as LspDocumentSymbol, HandleDiagnosticsSignature, LanguageClient, LanguageClientOptions, ServerOptions, SymbolInformation, TextDocumentPositionParams } from 'vscode-languageclient/node';
 
 import Configuration from '../configuration';
@@ -181,13 +181,10 @@ export class DafnyLanguageClient extends LanguageClient {
   }
 
   /** The document's symbols, which the symbol view matches against the server's verifiable
-   * name ranges. For a vsls: document they come from the host's Dafny server, because Live
-   * Share's own forwarding of document symbols moves each selection range to the start of the
-   * declaration, so none of them match. */
+   * name ranges. They come from the Dafny server, the host's for a vsls: document. Asking VS
+   * Code instead would also return dafny-lsp's symbols, and for a vsls: document Live Share's
+   * forwarding moves each selection range to the start of the declaration, so none would match. */
   public async getDocumentSymbols(uri: Uri): Promise<DocumentSymbol[] | undefined> {
-    if(!isShared(uri)) {
-      return commands.executeCommand<DocumentSymbol[] | undefined>('vscode.executeDocumentSymbolProvider', uri);
-    }
     try {
       const symbols = await this.sendDocumentRequest<LspDocumentSymbol[] | SymbolInformation[] | null>(
         'textDocument/documentSymbol', { textDocument: { uri: uri.toString() } }, null);
