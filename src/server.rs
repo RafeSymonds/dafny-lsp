@@ -15,7 +15,7 @@ use tower_lsp::lsp_types::*;
 use tower_lsp::{Client, LanguageServer};
 
 use crate::config::{Config, VerifyOn};
-use crate::state::{apply_changes, FileData, State};
+use crate::state::{apply_changes, Access, FileData, State};
 use crate::symbols;
 use crate::text::Encoding;
 use crate::verify::{self, DocVerification, Event, GutterStatusNotification, GutterStatusParams, Mode, Status, SymbolStatusNotification};
@@ -136,19 +136,24 @@ fn parse_summary(s: &str) -> Option<(usize, usize)> {
     Some((nums.next()??, nums.next()??))
 }
 
-/// For requests made while typing: if the line under the cursor is what breaks
-/// the parse, analyse the document without that line.
 /// The document as analysed while the line at `offset` is half typed.
 fn typing_view(doc: Arc<FileData>, offset: usize) -> Arc<FileData> {
-    // The `.` that starts the member access or update being typed: `x.fo|`, `x.(|`.
     let b = doc.text.as_bytes();
     let word = completion::word_start(&doc.text, offset);
-    let cut = match (word.checked_sub(1).map(|i| b[i]), word.checked_sub(2).map(|i| b[i])) {
+    // The `.` that starts the member access or update being typed: `x.fo|`, `x.(|`, `x.(a := 1, |`.
+    let dot = match (word.checked_sub(1).map(|i| b[i]), word.checked_sub(2).map(|i| b[i])) {
         (Some(b'.'), prev) if prev != Some(b'.') => Some(word - 1),
         (Some(b'('), Some(b'.')) => Some(word - 2),
-        _ => None,
+        _ => completion::update_dot(&doc.text, word, offset),
     };
-    match doc.typing_view(offset, cut) {
+    let access = match dot {
+        Some(dot) => {
+            let (segs, start) = analysis::chain_span(&doc.text, dot);
+            Access { start: if segs.is_empty() { dot } else { start }, dot }
+        }
+        None => Access { start: word, dot: offset },
+    };
+    match doc.typing_view(offset, Some(access)) {
         Some(view) => Arc::new(view),
         None => doc,
     }

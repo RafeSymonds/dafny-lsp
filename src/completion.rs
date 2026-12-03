@@ -143,6 +143,11 @@ pub fn update_completion(st: &State, file: &Arc<FileData>, offset: usize) -> Opt
     update_items(st, file, word_start(&file.text, offset), offset)
 }
 
+/// The `.` of the datatype update whose field list holds the cursor.
+pub fn update_dot(src: &str, word_start: usize, offset: usize) -> Option<usize> {
+    update_site(src, word_start, offset).map(|site| site.dot)
+}
+
 /// A field-name position inside a datatype update, `v.(a := 1, |)`.
 struct UpdateSite {
     /// Offset of the `.` before the `(`.

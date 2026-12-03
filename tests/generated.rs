@@ -553,7 +553,7 @@ impl Gen {
         }
         self.w("  }\n\n");
         let place = format!("{}.{}", self.modules[m].name, name);
-        self.add_probes(&place, anchor, Site::Expr, &roots);
+        self.add_probes(m, &place, anchor, Site::Expr, &roots);
     }
 
     /// A lemma whose `requires` clause and body take probes. A lemma in a
@@ -565,7 +565,7 @@ impl Gen {
             let anchor = self.pos().0;
             self.anchors.push((anchor, Site::Requires));
             self.w("    requires true\n");
-            self.add_probes(&place, anchor, Site::Requires, params);
+            self.add_probes(m, &place, anchor, Site::Requires, params);
         }
         self.w("  {\n");
         let mut roots: Vec<(String, Ty)> = params.to_vec();
@@ -573,11 +573,11 @@ impl Gen {
         let anchor = self.pos().0;
         self.anchors.push((anchor, Site::Stmt));
         self.w("    assert true;\n  }\n\n");
-        self.add_probes(&place, anchor, Site::Stmt, &roots);
+        self.add_probes(m, &place, anchor, Site::Stmt, &roots);
     }
 
     /// Probes on receivers reachable from `roots`.
-    fn add_probes(&mut self, place: &str, anchor: usize, site: Site, roots: &[(String, Ty)]) {
+    fn add_probes(&mut self, m: usize, place: &str, anchor: usize, site: Site, roots: &[(String, Ty)]) {
         let mut receivers: Vec<(String, Ty)> = Vec::new();
         for (r, t) in roots {
             for (text, ty) in self.walk(r, t, 3) {
@@ -588,7 +588,7 @@ impl Gen {
         }
         for _ in 0..3.min(receivers.len()) {
             let (r, ty) = receivers.remove(self.rng.below(receivers.len()));
-            let mut probes = self.probes_for(&r, &ty, site);
+            let mut probes = self.probes_for(m, &r, &ty, site);
             for _ in 0..2.min(probes.len()) {
                 let (context, typed, expected) = probes.remove(self.rng.below(probes.len()));
                 let context = format!("{context} @{site:?}");
@@ -597,12 +597,23 @@ impl Gen {
         }
     }
 
-    fn probes_for(&mut self, r: &str, ty: &Ty, site: Site) -> Vec<(&'static str, String, BTreeSet<String>)> {
+    /// Whether module `m` can write this type: it names only modules `m` imports.
+    fn writable(&self, m: usize, ty: &Ty) -> bool {
+        match ty {
+            Ty::Data(d) => self.visible(m, self.datatypes[*d].module),
+            Ty::Alias(a) => self.visible(m, self.aliases[*a].module),
+            Ty::Opt(t) | Ty::Set(t) => self.writable(m, t),
+            _ => true,
+        }
+    }
+
+    fn probes_for(&mut self, m: usize, r: &str, ty: &Ty, site: Site) -> Vec<(&'static str, String, BTreeSet<String>)> {
         let pre = site.prefix();
         let mut out = vec![
             ("member", format!("{pre}{r}."), self.members(ty)),
             ("member in open paren", format!("{pre}({r} == {r} ==> {r}."), self.members(ty)),
             ("member in forall", format!("{pre}forall k: int :: {r}."), self.members(ty)),
+            ("multiline member", format!("{pre}({r} == {r} ==>\n      {r}."), self.members(ty)),
         ];
         if site == Site::Stmt {
             out.push(("var initializer", format!("    var t := {r}."), self.members(ty)));
@@ -626,7 +637,11 @@ impl Gen {
             }
         };
         if let Some((ctor, binders, k, bty)) = case {
-            out.push(("match binder", format!("{pre}match {r} case {ctor}({}) => b{k}.", binders.join(", ")), self.members(&bty)));
+            let pattern = format!("{ctor}({})", binders.join(", "));
+            out.push(("match binder", format!("{pre}match {r} case {pattern} => b{k}."), self.members(&bty)));
+            let bfields: BTreeSet<String> = self.fields(&bty).into_iter().collect();
+            out.push(("update on match binder", format!("{pre}match {r} case {pattern} => b{k} == b{k}.("), bfields));
+            out.push(("multiline match", format!("{pre}match {r}\n      case {pattern} =>\n      b{k}."), self.members(&bty)));
         }
         let fields = self.fields(ty);
         // `forall b | b in r.f :: b.`: an untyped bound variable gets the set's element type.
@@ -641,6 +656,24 @@ impl Gen {
             let (f, elem) = self.rng.pick(&sets).clone();
             out.push(("forall binder in range", format!("{pre}forall b0 | b0 in {r}.{f} :: b0."), self.members(&elem)));
             out.push(("forall binder <-", format!("{pre}forall b0 <- {r}.{f} :: b0."), self.members(&elem)));
+            let set = format!("{r}.{f}");
+            let em = self.members(&elem);
+            out.push(("binder in own range", format!("{pre}forall b0 | b0 in {set} && b0."), em.clone()));
+            out.push(("binder in own range in paren", format!("{pre}(exists b0 | b0 in {set} && b0."), em.clone()));
+            out.push(("binder negated in range", format!("{pre}forall b0 | b0 in {set} && !b0."), em.clone()));
+            out.push(("binder in paren in range", format!("{pre}forall b0 | b0 in {set} && (b0."), em.clone()));
+            out.push(("multiline forall body", format!("{pre}(forall b0 | b0 in {set} ::\n      b0."), em.clone()));
+            out.push(("multiline forall range", format!("{pre}(forall b0 | b0 in {set} &&\n      b0."), em.clone()));
+            if self.writable(m, &elem) {
+                let text = self.ty_text(m, &elem);
+                out.push(("typed binder in range", format!("{pre}forall b0: {text} | b0."), em.clone()));
+            }
+            let efields = self.fields(&elem);
+            out.push(("update on binder", format!("{pre}forall b0 | b0 in {set} :: b0 == b0.("), efields.iter().cloned().collect()));
+            let g = self.rng.pick(&efields).clone();
+            let others: BTreeSet<String> = efields.iter().filter(|x| **x != g).cloned().collect();
+            out.push(("update comma on binder", format!("{pre}forall b0 | b0 in {set} :: b0 == b0.({g} := b0.{g},"), others));
+            out.push(("update value on binder", format!("{pre}forall b0 | b0 in {set} :: b0 == b0.({g} := b0."), em));
         }
         out.push(("update", format!("{pre}{r} == {r}.("), fields.iter().cloned().collect()));
         let f = self.rng.pick(&fields).clone();
@@ -648,7 +681,8 @@ impl Gen {
         if let Some(next) = rest.iter().next().cloned() {
             out.push(("update after comma", format!("{pre}{r} == {r}.({f} := {r}.{f},"), rest.clone()));
             let first = &next[..1];
-            out.push(("update next name", format!("{pre}{r} == {r}.({f} := {r}.{f}, {first}"), rest));
+            out.push(("update next name", format!("{pre}{r} == {r}.({f} := {r}.{f}, {first}"), rest.clone()));
+            out.push(("multiline update", format!("{pre}{r} == {r}.(\n      {f} := {r}.{f},\n      "), rest));
         }
         let (fty, _) = self.field(ty, &f);
         if self.has_members(&fty) {
@@ -898,13 +932,19 @@ impl<'a> Doc<'a> {
     /// Opens a new line after `line` and types `text` into it a character at a
     /// time. With `autoclose`, an opening bracket also inserts its closer after
     /// the cursor, and typing that closer steps over it, as VS Code does.
-    /// Returns the cursor column.
-    fn type_line(&mut self, line: usize, text: &str, autoclose: bool) -> usize {
+    /// Returns the cursor's line and column.
+    fn type_line(&mut self, line: usize, text: &str, autoclose: bool) -> (usize, usize) {
         let end = self.lines[line].len();
         self.insert(line, end, "\n");
-        let row = line + 1;
+        let mut row = line + 1;
         let mut col = 0;
         for c in text.chars() {
+            if c == '\n' {
+                self.insert(row, col, "\n");
+                row += 1;
+                col = 0;
+                continue;
+            }
             let next = self.lines[row][col..].chars().next();
             if autoclose && ")]}".contains(c) && next == Some(c) {
                 col += 1;
@@ -919,7 +959,17 @@ impl<'a> Doc<'a> {
             self.insert(row, col, &insert);
             col += c.len_utf8();
         }
-        col
+        (row, col)
+    }
+
+    /// Replaces the whole text, as an editor may for a paste or an undo.
+    fn set_text(&mut self, text: &str) {
+        self.version += 1;
+        self.lsp.notify(
+            "textDocument/didChange",
+            json!({"textDocument": {"uri": self.uri, "version": self.version}, "contentChanges": [{"text": text}]}),
+        );
+        self.lines = text.split('\n').map(String::from).collect();
     }
 
     fn complete(&mut self, line: usize, col: usize, last: char) -> Option<BTreeSet<String>> {
@@ -986,7 +1036,9 @@ fn run_probe(lsp: &mut Lsp, uri: &Url, prog: &Program, probe: &Probe, scenario: 
         let mut lines: Vec<&str> = prog.text.split('\n').collect();
         lines.insert(probe.anchor + 1, &probe.typed);
         let mut doc = Doc::open(lsp, uri, &lines.join("\n"));
-        let got = doc.complete(probe.anchor + 1, probe.typed.len(), last);
+        let row = probe.anchor + 1 + probe.typed.matches('\n').count();
+        let col = probe.typed.rsplit('\n').next().unwrap().len();
+        let got = doc.complete(row, col, last);
         doc.close();
         got
     } else {
@@ -1005,8 +1057,8 @@ fn run_probe(lsp: &mut Lsp, uri: &Url, prog: &Program, probe: &Probe, scenario: 
                 anchor += 1;
             }
         }
-        let col = doc.type_line(anchor, &probe.typed, scenario == Scenario::Autoclose);
-        let got = doc.complete(anchor + 1, col, last);
+        let (row, col) = doc.type_line(anchor, &probe.typed, scenario == Scenario::Autoclose);
+        let got = doc.complete(row, col, last);
         doc.close();
         got
     };
@@ -1134,4 +1186,157 @@ fn generated_programs() {
         println!("programs with failures are in {}", failures_dir.display());
     }
     assert!(failures.is_empty(), "{} failures", failures.len());
+}
+
+/// Every kind of half-typed line, on one small program, in every site and
+/// editor state. Random programs reach these only by chance in a small run.
+#[test]
+fn fixed_cases() {
+    let text = "include \"lib.dfy\"\n\nmodule Net {\n  import opened Lib\n\n  datatype Msg = Update(value: int, order: Order) | Ack(value: int)\n  datatype Vars = Vars(inFlight: set<Msg>, last: Option<Msg>, n: int)\n\n  ghost predicate Inv(v: Vars)\n  {\n    true\n    && v.n == v.n\n  }\n\n  lemma Lem(v: Vars)\n    requires true\n  {\n    assert true;\n  }\n}\n";
+    let msg = ["Ack?", "Update?", "order", "value"];
+    let msg_fields = ["order", "value"];
+    let vars = ["Vars?", "inFlight", "last", "n"];
+    let cases: &[(&str, &str, &[&str])] = &[
+        ("member", "v.", &vars),
+        ("member chain", "v.last.value.", &msg),
+        ("update", "v == v.(", &["inFlight", "last", "n"]),
+        ("update comma", "v == v.(n := 1,", &["inFlight", "last"]),
+        ("update two commas", "v == v.(n := 1, last := None,", &["inFlight"]),
+        ("multiline update", "v == v.(\n      n := 1,\n      ", &["inFlight", "last"]),
+        ("forall body", "(forall m | m in v.inFlight :: m.", &msg),
+        ("forall <-", "(forall m <- v.inFlight :: m.", &msg),
+        ("forall two brackets", "(v.n == 0 ==> (forall m | m in v.inFlight :: m.", &msg),
+        ("second bound variable", "(forall a, m | m in v.inFlight :: m.", &msg),
+        ("own range", "forall m | m in v.inFlight && m.", &msg),
+        ("own range, exists", "(exists m | m in v.inFlight && m.", &msg),
+        ("own range, partial name", "forall m | m in v.inFlight && m.Upd", &msg),
+        ("own range, negated", "forall m | m in v.inFlight && !m.", &msg),
+        ("own range, in paren", "forall m | m in v.inFlight && (m.", &msg),
+        ("own range, implies", "forall m | m in v.inFlight && m.Ack? ==> m.", &msg),
+        ("own range, typed variable", "forall m: Msg | m.", &msg),
+        ("set comprehension", "(set m | m in v.inFlight && m.", &msg),
+        ("cardinality of comprehension", "|set m | m in v.inFlight && m.", &msg),
+        ("after a closed cardinality", "|v.inFlight| == 0 && (forall m | m in v.inFlight && m.", &msg),
+        ("update on bound variable", "forall m | m in v.inFlight :: m == m.(", &msg_fields),
+        ("update comma on bound variable", "forall m | m in v.inFlight :: m == m.(value := 1,", &["order"]),
+        ("update value on bound variable", "forall m | m in v.inFlight :: m == m.(value := m.", &msg),
+        ("match binder", "match v.last case Some(b) => b.", &msg),
+        ("update on match binder", "match v.last case Some(b) => b == b.(", &msg_fields),
+        ("multiline forall body", "(forall m | m in v.inFlight ::\n      m.", &msg),
+        ("multiline forall range", "(forall m | m in v.inFlight &&\n      m.", &msg),
+        ("multiline match", "match v.last\n      case Some(b) =>\n      b.", &msg),
+        ("multiline member", "(v.n == 0 ==>\n      v.", &vars),
+    ];
+
+    let root = fresh_dir("fixed");
+    std::fs::write(root.join("lib.dfy"), LIB).unwrap();
+    let uri = Url::from_file_path(root.join("main.dfy")).unwrap();
+    let mut lsp = Lsp::start(&root);
+    let line_of = |needle: &str| text.split('\n').position(|l| l == needle).unwrap();
+    let anchors = vec![(line_of("    true"), Site::Expr), (line_of("    assert true;"), Site::Stmt), (line_of("    requires true"), Site::Requires)];
+    let prog = Program { seed: 0, text: text.to_string(), probes: Vec::new(), defs: Vec::new(), anchors: anchors.clone() };
+    let mut rng = Rng::new(1);
+    let mut failures = Vec::new();
+    let mut runs = 0;
+    for (name, typed, expected) in cases {
+        for (anchor, site) in &anchors {
+            let probe = Probe {
+                anchor: *anchor,
+                typed: format!("{}{typed}", site.prefix()),
+                expected: expected.iter().map(|e| e.to_string()).collect(),
+                context: format!("{name} @{site:?}"),
+                place: "Net".to_string(),
+            };
+            for scenario in SCENARIOS {
+                runs += 1;
+                failures.extend(run_probe(&mut lsp, &uri, &prog, &probe, scenario, &mut rng));
+            }
+        }
+    }
+    println!("{runs} checks, {} failed", failures.len());
+    assert!(failures.is_empty(), "{} of {runs} failed:\n  {}", failures.len(), failures.join("\n  "));
+}
+
+/// Editing inside code that already parses: the statement's first lines are
+/// not new, and text may follow the cursor. `<|>` marks the cursor.
+#[test]
+fn editing_existing_code() {
+    let program = |body: &str| {
+        format!(
+            "datatype Msg = Update(value: int) | Ack(value: int)\ndatatype Vars = Vars(inFlight: set<Msg>, n: int)\n\nghost predicate Inv(v: Vars)\n{{\n{body}\n}}\n\nlemma Other(v: Vars)\n{{\n  assert v.n == v.n;\n}}\n"
+        )
+    };
+    let msg = ["Ack?", "Update?", "value"];
+    let cases: &[(&str, &str, &str, &[&str])] = &[
+        (
+            "closing paren deleted on the last line",
+            "  && (forall m | m in v.inFlight ::\n       m.value == 0)",
+            "  && (forall m | m in v.inFlight ::\n       m.<|>",
+            &msg,
+        ),
+        (
+            "member deleted, closer stays",
+            "  && (forall m | m in v.inFlight ::\n       m.value == 0)",
+            "  && (forall m | m in v.inFlight ::\n       m.<|> == 0)",
+            &msg,
+        ),
+        (
+            "member deleted on one line",
+            "  && (forall m | m in v.inFlight :: m.value == 0)",
+            "  && (forall m | m in v.inFlight :: m.<|> == 0)",
+            &msg,
+        ),
+        (
+            "new conjunct before existing text",
+            "  && (forall m | m in v.inFlight :: m.value == 0)",
+            "  && (forall m | m in v.inFlight :: m.<|> && m.value == 0)",
+            &msg,
+        ),
+        (
+            "range edited, body stays",
+            "  && (forall m | m in v.inFlight :: m.value == 0)",
+            "  && (forall m | m in v.inFlight && m.<|> :: m.value == 0)",
+            &msg,
+        ),
+        (
+            "cursor inside a word",
+            "  && (forall m | m in v.inFlight :: m.value == 0)",
+            "  && (forall m | m in v.inFlight && m.val<|>ue",
+            &msg,
+        ),
+        (
+            "update field after existing one",
+            "  && v == v.(n := 1)",
+            "  && v == v.(n := 1, <|>)",
+            &["inFlight"],
+        ),
+        (
+            "update field before existing one",
+            "  && v == v.(n := 1)",
+            "  && v == v.(<|>, n := 1)",
+            &["inFlight"],
+        ),
+    ];
+
+    let root = fresh_dir("editing");
+    let uri = Url::from_file_path(root.join("main.dfy")).unwrap();
+    let mut lsp = Lsp::start(&root);
+    let mut failures = Vec::new();
+    for (name, before, after, expected) in cases {
+        let edited = program(after);
+        let offset = edited.find("<|>").unwrap();
+        let cursor = edited[..offset].matches('\n').count();
+        let col = offset - edited[..offset].rfind('\n').map_or(0, |i| i + 1);
+        let text = edited.replacen("<|>", "", 1);
+        let mut doc = Doc::open(&mut lsp, &uri, &program(before));
+        doc.set_text(&text);
+        let last = text[..offset].chars().last().unwrap();
+        let got = doc.complete(cursor, col, last).unwrap_or_default();
+        doc.close();
+        let want: BTreeSet<String> = expected.iter().map(|e| e.to_string()).collect();
+        if got != want {
+            failures.push(format!("{name}: want {}, got {} items: {}", show(&want), got.len(), show(&got)));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

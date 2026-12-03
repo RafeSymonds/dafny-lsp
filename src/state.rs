@@ -72,51 +72,108 @@ impl FileData {
         }
         let Some(lines) = changed_lines(&last_good.text, &self.text) else { return false };
         let blanked = blank_lines(&self.text, &self.index, &lines);
-        let ok = self.adopt(syntax::parse(&blanked, None));
+        let ok = self.adopt(self.reparse(&blanked));
         if ok {
             self.dirty = lines;
         }
         ok
     }
 
+    /// Parses `text`, which differs from this file's text only by bytes
+    /// overwritten in place, reusing the parse of the actual text.
+    fn reparse(&self, text: &str) -> Tree {
+        let (old, new) = (self.text.as_bytes(), text.as_bytes());
+        let Some(start) = old.iter().zip(new).position(|(a, b)| a != b) else {
+            return self.raw_tree.clone();
+        };
+        let tail = old.iter().rev().zip(new.iter().rev()).position(|(a, b)| a != b).unwrap_or(0);
+        let end = old.len() - tail;
+        let (start_position, end_position) = (self.index.point(start), self.index.point(end));
+        let mut tree = self.raw_tree.clone();
+        tree.edit(&InputEdit {
+            start_byte: start,
+            old_end_byte: end,
+            new_end_byte: end,
+            start_position,
+            old_end_position: end_position,
+            new_end_position: end_position,
+        });
+        syntax::parse(text, Some(&tree))
+    }
+
+    /// The module-level declaration around `offset`, when the analysis tree parsed cleanly.
+    fn declaration_around(&self, offset: usize) -> Option<Range<usize>> {
+        if self.tree.root_node().has_error() {
+            return None;
+        }
+        syntax::ancestors(syntax::node_at(self.tree.root_node(), offset))
+            .take_while(|n| !matches!(n.kind(), "module_body" | "source_file"))
+            .last()
+            .map(|n| n.byte_range())
+    }
+
+    /// First line of the statement that holds `line`, going up until a line that
+    /// ends with `;`, `{` or `}`, or is blank or a comment.
+    fn statement_start(&self, line: usize) -> usize {
+        let mut first = line;
+        while first > 0 {
+            let start = self.index.line_start(first - 1);
+            let prev = self.text[start..self.index.line_end(&self.text, first - 1)].trim();
+            if prev.is_empty() || prev.starts_with("//") || prev.ends_with([';', '{', '}']) {
+                break;
+            }
+            first -= 1;
+        }
+        first
+    }
+
     /// A copy of this file analysed as if the line holding `offset` were
     /// finished, for completion on a half-typed line. Lines blanked by `repair`
-    /// stay blanked. With `cut`, the start of the member access being typed
-    /// (`x.fo|` or `x.(|`), it first removes only `cut..offset`, putting a
-    /// closing character at `cut`, so that binders earlier on the line, as in
-    /// `case Some(b) => b.`, stay in the tree. If brackets opened earlier on the
-    /// line are still open, it also tries without them: that changes how the
-    /// line groups, not what is in scope. Otherwise it blanks the whole line.
-    pub fn typing_view(&self, offset: usize, cut: Option<usize>) -> Option<FileData> {
+    /// stay blanked, except those in the statement around the cursor, which may
+    /// bind what it uses, as in `forall x | x in S ::` then `x.`.
+    /// With `access`, the name or member access being typed, it first tries to
+    /// make the text parse while keeping the receiver and the binders before
+    /// it in the tree (see `access_variants`). Otherwise it blanks the line,
+    /// and then every line blanked by `repair`.
+    pub fn typing_view(&self, offset: usize, access: Option<Access>) -> Option<FileData> {
         if !self.has_syntax_errors() {
             return None;
         }
         let line = self.index.line_of(offset);
-        let mut others = self.dirty.clone();
-        others.retain(|l| *l != line);
+        let mut first = self.statement_start(line);
+        while first > 0 && self.dirty.contains(&(first - 1)) {
+            first -= 1;
+        }
+        if let Some(a) = access {
+            first = first.min(self.index.line_of(a.start));
+        }
+        let others: Vec<usize> = self.dirty.iter().copied().filter(|l| *l < first || *l > line).collect();
         let base = blank_lines(&self.text, &self.index, &others).into_bytes();
         let mut attempts = Vec::new();
-        if let Some(cut) = cut.filter(|c| *c < offset && self.index.line_of(*c) == line) {
-            let mut patched = base.clone();
-            patched[cut..offset].fill(b' ');
-            let mut unclosed = patched.clone();
-            for i in open_brackets(&patched[self.index.line_start(line)..cut]) {
-                unclosed[self.index.line_start(line) + i] = b' ';
-            }
-            for (bytes, fillers) in [(patched, &[b' ', b';', b')'][..]), (unclosed, &[b' ', b';'][..])] {
-                for &filler in fillers {
-                    let mut bytes = bytes.clone();
-                    bytes[cut] = filler;
-                    attempts.push((bytes, others.clone()));
-                }
+        if let Some(acc) = access.filter(|a| a.start <= a.dot && a.dot <= offset) {
+            let block = self.index.line_start(first);
+            for variant in access_variants(&base, block, acc, offset) {
+                attempts.push((variant, others.clone()));
             }
         }
         let mut whole = others.clone();
         whole.push(line);
         attempts.push((blank_lines(&self.text, &self.index, &whole).into_bytes(), whole));
+        let mut all = self.dirty.clone();
+        if !all.contains(&line) {
+            all.push(line);
+        }
+        attempts.push((blank_lines(&self.text, &self.index, &all).into_bytes(), all));
+        // Failed parses are the slow part: error recovery runs far past the
+        // mistake. Parsing only the declaration around the cursor rejects them cheaply.
+        let decl = self.declaration_around(offset);
         for (bytes, dirty) in attempts {
+            let rejected = decl.as_ref().and_then(|r| std::str::from_utf8(&bytes[r.clone()]).ok()).is_some_and(|d| syntax::parse(d, None).root_node().has_error());
+            if rejected {
+                continue;
+            }
             let text = String::from_utf8(bytes).expect("only ASCII bytes were written");
-            let tree = syntax::parse(&text, None);
+            let tree = self.reparse(&text);
             if tree.root_node().has_error() {
                 continue;
             }
@@ -248,14 +305,131 @@ fn blank_lines(text: &str, index: &LineIndex, lines: &[usize]) -> String {
     String::from_utf8(bytes).expect("only ASCII spaces were written")
 }
 
-/// Positions in `line` of the brackets that are opened and not closed.
-fn open_brackets(line: &[u8]) -> Vec<usize> {
-    let mut stack = Vec::new();
-    for (i, &b) in line.iter().enumerate() {
+/// What is being typed at the cursor: a member access `recv.fo|`, a datatype
+/// update `recv.(a := 1, |`, or a name, for which `dot` is the cursor.
+#[derive(Clone, Copy, Debug)]
+pub struct Access {
+    /// Where the receiver or the name starts.
+    pub start: usize,
+    /// The `.` after the receiver. Everything from here to the cursor is unfinished.
+    pub dot: usize,
+}
+
+/// Overwrites `range` with spaces, keeping line breaks.
+fn blank_range(bytes: &mut [u8], range: Range<usize>) {
+    for b in &mut bytes[range] {
+        if *b != b'\n' {
+            *b = b' ';
+        }
+    }
+}
+
+/// Ways to make a half-typed access parse without moving any byte, most faithful
+/// first. Each removes the part from the `.` to the cursor and puts a closing
+/// character at the `.`. `block` is where the unfinished statement starts.
+/// - As typed, for `case Some(b) => b.`.
+/// - Without brackets still open before the receiver or closers right after
+///   the cursor: that changes how the statement groups, not what is in scope.
+/// - In an open update, `x == x.(f := y.`, without the update: `x == x&&     y`.
+/// - In a quantifier range, `forall x | x in S && x.`, each of the above with
+///   `::` written over the operator before the receiver, making it the
+///   quantifier's body: `forall x | x in S :: x`.
+fn access_variants(base: &[u8], block: usize, acc: Access, offset: usize) -> Vec<Vec<u8>> {
+    // A cursor inside a word removes the rest of the word too.
+    let mut end = offset;
+    while acc.dot < offset && end < base.len() && (base[end].is_ascii_alphanumeric() || matches!(base[end], b'_' | b'\'' | b'?')) {
+        end += 1;
+    }
+    let mut removed = base.to_vec();
+    blank_range(&mut removed, acc.dot..end);
+    let open = open_brackets(&removed[block..acc.start]);
+    let mut unclosed = removed.clone();
+    for i in &open {
+        unclosed[block + i] = b' ';
+    }
+    // The closers an editor inserted after the cursor go with their openers.
+    let mut after = end;
+    while after < unclosed.len() && matches!(unclosed[after], b')' | b']' | b'}' | b' ') {
+        if unclosed[after] != b' ' {
+            unclosed[after] = b' ';
+        }
+        after += 1;
+    }
+    let mut shapes = vec![removed.clone(), unclosed.clone()];
+    let update = open.iter().map(|i| block + i).find(|&i| i > block && removed[i - 1] == b'.');
+    if let Some(open_paren) = update {
+        let mut cleared = unclosed.clone();
+        blank_range(&mut cleared, open_paren - 1..acc.start);
+        cleared[open_paren - 1..=open_paren].copy_from_slice(b"&&");
+        shapes.push(cleared);
+    }
+    for shape in shapes.clone() {
+        if let Some(op) = operator_before(&shape[block..acc.start]).map(|i| block + i) {
+            let mut body = shape;
+            blank_range(&mut body, op..acc.start);
+            body[op..op + 2].copy_from_slice(b"::");
+            shapes.push(body);
+        }
+    }
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    for shape in shapes {
+        let fillers: &[u8] = if acc.dot < offset { b" ;)" } else { b" " };
+        for &filler in fillers {
+            let mut bytes = shape.clone();
+            if acc.dot < offset {
+                bytes[acc.dot] = filler;
+            }
+            if !out.contains(&bytes) {
+                out.push(bytes);
+            }
+        }
+    }
+    out
+}
+
+/// Start of the operators that end `prefix`, as `&& !` in `x in S && !`, when
+/// they and the space after them leave room to write `::`.
+fn operator_before(prefix: &[u8]) -> Option<usize> {
+    let mut i = prefix.len();
+    let mut found = None;
+    loop {
+        while i > 0 && prefix[i - 1].is_ascii_whitespace() {
+            i -= 1;
+        }
+        let end = i;
+        while i > 0 && b"&|=<>!+-*/%".contains(&prefix[i - 1]) {
+            i -= 1;
+        }
+        // `:=` is an assignment, and `::` already introduces a body.
+        if i == end || (i > 0 && prefix[i - 1] == b':') {
+            break;
+        }
+        found = Some(i);
+    }
+    found.filter(|&start| prefix.len() - start >= 2 && prefix[start + 1] != b'\n')
+}
+
+/// Positions in `text` of the brackets that are opened and not closed. A `|`
+/// counts when it opens a cardinality, `|s|`, which has no space after it. The
+/// one in `forall x | P` has spaces around it.
+fn open_brackets(text: &[u8]) -> Vec<usize> {
+    let mut stack: Vec<usize> = Vec::new();
+    for (i, &b) in text.iter().enumerate() {
         match b {
             b'(' | b'[' | b'{' => stack.push(i),
             b')' | b']' | b'}' => {
                 stack.pop();
+            }
+            b'|' if text.get(i + 1) != Some(&b'|') && (i == 0 || text[i - 1] != b'|') => {
+                let space_before = i == 0 || text[i - 1].is_ascii_whitespace();
+                let space_after = text.get(i + 1).map_or(true, |n| n.is_ascii_whitespace());
+                match stack.last() {
+                    Some(&top) if text[top] == b'|' && !space_before => {
+                        stack.pop();
+                    }
+                    _ if !space_after => stack.push(i),
+                    _ => {}
+                }
             }
             _ => {}
         }
@@ -638,6 +812,44 @@ mod tests {
         lines.insert(20, "inserted".into());
         assert_eq!(changed_lines(&old, &lines.join("\n")), Some(vec![3, 20]));
         assert_eq!(changed_lines(&old, &old), None);
+    }
+
+    #[test]
+    fn finds_the_operator_before_a_receiver() {
+        let find = |p: &str| operator_before(p.as_bytes());
+        assert_eq!(find("x in S && "), Some(7));
+        assert_eq!(find("x in S && !"), Some(7));
+        assert_eq!(find("forall x | "), Some(9));
+        // no room for `::`, an assignment, and a body that already started
+        assert_eq!(find("a|"), None);
+        assert_eq!(find("f := "), None);
+        assert_eq!(find("forall x :: "), None);
+        assert_eq!(find("assert "), None);
+    }
+
+    #[test]
+    fn finds_open_brackets() {
+        assert_eq!(open_brackets(b"(a) && (b[1] ==> {c"), vec![7, 17]);
+        assert_eq!(open_brackets(b"(a)"), Vec::<usize>::new());
+        assert_eq!(open_brackets(b"|set x | x in s"), vec![0]);
+        assert_eq!(open_brackets(b"|s| == |t| && (forall x | x in s"), vec![14]);
+        assert_eq!(open_brackets(b"a || b"), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn typing_view_keeps_binders_on_the_line() {
+        let st = State::default();
+        let uri = Url::parse("file:///ws/v.dfy").unwrap();
+        let clean = "datatype D = A(s: set<int>)\nghost predicate P(d: D)\n{\n  true\n}\n";
+        st.put_doc(FileData::new(uri.clone(), Some(1), clean.to_string(), None, None));
+        let typed = clean.replace("  true\n", "  (forall x | x in d.s && x.\n");
+        let doc = st.put_doc(FileData::new(uri, Some(2), typed.clone(), None, None));
+        let offset = typed.find("x.\n").unwrap() + 2;
+        let view = doc.typing_view(offset, Some(Access { start: offset - 2, dot: offset - 1 })).unwrap();
+        assert!(!view.root().has_error());
+        // the binder survives: the line still has its `forall`
+        let at = syntax::node_at(view.root(), offset - 2);
+        assert!(syntax::ancestors(at).any(|n| n.kind() == "quantifier_expression"));
     }
 
     #[test]
