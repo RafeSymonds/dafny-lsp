@@ -15,6 +15,8 @@ import { DafnyInstaller, getPreferredVersion } from './dafnyInstallation';
 import { configuredVersionToNumeric } from '../ui/dafnyIntegration';
 import { pickAssetForPlatform } from './releaseAssetMatcher';
 const ArchiveFileName = 'dafny.zip';
+// Written after the archive is fully extracted, so an interrupted install is redone.
+const InstalledMarkerFileName = 'installed';
 
 const DafnyReleaseTagApi = 'https://api.github.com/repos/dafny-lang/dafny/releases/tags';
 
@@ -87,8 +89,9 @@ export class GitHubReleaseInstaller {
     const version = getPreferredVersion();
     const { path: dotnetExecutable } = await getDotnetExecutablePath();
 
-    const cliPath = path.join((await this.getInstallationPath()).fsPath, 'dafny', 'Dafny.dll');
-    if(!fs.existsSync(cliPath)) {
+    const installationPath = (await this.getInstallationPath()).fsPath;
+    const cliPath = path.join(installationPath, 'dafny', 'Dafny.dll');
+    if(!fs.existsSync(cliPath) || !fs.existsSync(path.join(installationPath, InstalledMarkerFileName))) {
       const installed = await this.install();
       if(!installed) {
         return undefined;
@@ -116,6 +119,7 @@ export class GitHubReleaseInstaller {
       const archive = await this.downloadArchive(await this.getDafnyDownloadAddress(), 'Dafny');
       await this.extractArchive(archive, 'Dafny');
       await workspace.fs.delete(archive, { useTrash: false });
+      await fs.promises.writeFile(path.join((await this.getInstallationPath()).fsPath, InstalledMarkerFileName), '');
       const finishMessage = 'Standalone language server installation completed.';
       window.showInformationMessage(finishMessage);
       this.writeStatus(finishMessage);
@@ -291,9 +295,11 @@ export class GitHubReleaseInstaller {
     );
   }
 
+  // In global storage rather than the extension's folder, which VS Code replaces when the
+  // extension is reinstalled or updated, deleting Dafny under a running server.
   public async getInstallationPath(): Promise<Uri> {
     return Utils.joinPath(
-      this.context.extensionUri,
+      this.context.globalStorageUri,
       ...LanguageServerConstants.GetResourceFolder(await this.getConfiguredVersion()),
       'github'
     );

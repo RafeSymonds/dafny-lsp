@@ -143,7 +143,7 @@ export class FromSourceInstaller {
 
   private async getFromSourceInstallationPath(typeArch: string): Promise<Uri> {
     return Utils.joinPath(
-      this.context.extensionUri,
+      this.context.globalStorageUri,
       ...LanguageServerConstants.GetResourceFolder(await this.githubInstaller.getConfiguredVersion()),
       'custom', typeArch
     );
