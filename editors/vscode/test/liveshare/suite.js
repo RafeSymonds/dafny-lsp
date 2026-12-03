@@ -288,6 +288,13 @@ async function guestOnly(result) {
     return true;
   });
   new bridge.LiveShareGuest(fake.proxy, runtime.client);
+  // The guest also listens for hosts on the extension's earlier id. That service is not shared
+  // here, and its guest must leave the connection to the one that is.
+  const unshared = { isServiceAvailable: false, onDidChangeIsServiceAvailable: () => ({ dispose() {} }), onNotify: () => {},
+    request: () => Promise.reject(new Error('not shared')) };
+  new bridge.LiveShareGuest(unshared, runtime.client).dispose();
+  new bridge.LiveShareGuest(unshared, runtime.client);
+  check(result, 'unshared legacy service keeps the host connection', runtime.client.remote !== undefined, runtime.client.remote !== undefined);
 
   const document = await vscode.workspace.openTextDocument(sharedUri);
   await vscode.window.showTextDocument(document);

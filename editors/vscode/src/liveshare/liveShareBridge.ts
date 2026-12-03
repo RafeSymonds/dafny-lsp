@@ -2,7 +2,7 @@ import * as vsls from 'vsls/vscode';
 import { ConfigurationTarget, Disposable, ExtensionContext, OutputChannel, TextDocument, Uri, window, workspace } from 'vscode';
 
 import { LanguageConstants } from '../constants';
-import { DafnyLanguageClient } from '../language/dafnyLanguageClient';
+import { DafnyLanguageClient, IRemoteDafnyServer } from '../language/dafnyLanguageClient';
 import { LiveShareDefaultExtensionPermissions } from './liveShareDefaults';
 
 // Live Share forwards standard language features (diagnostics, hover, symbols) from the host to
@@ -17,6 +17,9 @@ import { LiveShareDefaultExtensionPermissions } from './liveShareDefaults';
 // extension that shares it.
 
 const ServiceName = 'dafny';
+// Live Share puts the sharing extension's id in front of a service name. Hosts running this
+// extension's earlier id share the same service under that id, and a guest asks for the full name.
+const LegacyServiceNames = [ 'rafesymonds.dafny-liveshare.dafny' ];
 const SharedScheme = 'vsls';
 const SymbolStatusMethod = 'dafny/textDocument/symbolStatus';
 
@@ -228,6 +231,7 @@ export class LiveShareHost implements Disposable {
 export class LiveShareGuest implements Disposable {
   private readonly disposables: Disposable[] = [];
   private disposed = false;
+  private remote: IRemoteDafnyServer | undefined;
 
   public constructor(
     private readonly proxy: vsls.SharedServiceProxy,
@@ -252,12 +256,21 @@ export class LiveShareGuest implements Disposable {
     if(this.disposed) {
       return;
     }
-    this.client.remote = available
-      ? { sendRequest: (method, params) => this.proxy.request(RequestNames.get(method)!, [ params ]) }
-      : undefined;
-    if(available) {
-      this.requestSnapshot(workspace.textDocuments.filter(isSharedDafnyDocument));
+    if(!available) {
+      this.releaseRemote();
+      return;
     }
+    this.remote = { sendRequest: (method, params) => this.proxy.request(RequestNames.get(method)!, [ params ]) };
+    this.client.remote = this.remote;
+    this.requestSnapshot(workspace.textDocuments.filter(isSharedDafnyDocument));
+  }
+
+  // The guest for another service name may have set client.remote since.
+  private releaseRemote(): void {
+    if(this.remote !== undefined && this.client.remote === this.remote) {
+      this.client.remote = undefined;
+    }
+    this.remote = undefined;
   }
 
   private async requestSnapshot(documents: TextDocument[]): Promise<void> {
@@ -298,7 +311,7 @@ export class LiveShareGuest implements Disposable {
 
   public dispose(): void {
     this.disposed = true;
-    this.client.remote = undefined;
+    this.releaseRemote();
     this.disposables.forEach(disposable => disposable.dispose());
   }
 }
@@ -416,12 +429,24 @@ export class LiveShareIntegration implements Disposable {
   }
 
   private async startGuest(api: vsls.LiveShare): Promise<Disposable | undefined> {
-    const proxy = await api.getSharedService(ServiceName);
-    if(proxy === null) {
-      return undefined;
+    const ownName = `${this.context.extension.id}.${ServiceName}`;
+    const names = [ ownName, ...LegacyServiceNames.filter(name => name !== ownName) ];
+    const guests: LiveShareGuest[] = [];
+    const shared: string[] = [];
+    for(const name of names) {
+      const proxy = await api.getSharedService(name);
+      if(proxy === null) {
+        continue;
+      }
+      if(proxy.isServiceAvailable) {
+        shared.push(name);
+      }
+      guests.push(new LiveShareGuest(proxy, this.client, message => this.output.appendLine(`Live Share: ${message}`)));
     }
-    this.output.appendLine(`Live Share: joined as a guest. The host ${proxy.isServiceAvailable ? 'shares' : 'does not share yet'} verification results.`);
-    return new LiveShareGuest(proxy, this.client, message => this.output.appendLine(`Live Share: ${message}`));
+    this.output.appendLine(shared.length > 0
+      ? `Live Share: joined as a guest. The host shares verification results (${shared.join(', ')}).`
+      : 'Live Share: joined as a guest. The host does not share verification results yet.');
+    return guests.length === 0 ? undefined : Disposable.from(...guests);
   }
 
   public dispose(): void {
