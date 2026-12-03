@@ -191,6 +191,11 @@ async function loopback(result) {
   await until(() => hostStatus?.namedVerifiables.length > 0, 120000, 'host symbol status');
   check(result, 'host statuses', true, hostStatus.namedVerifiables.map(v => v.status));
 
+  // Highlighting comes from the dafny-lsp grammar, which marks types.
+  const tokens = await vscode.commands.executeCommand('_workbench.captureSyntaxTokens', localUri);
+  const intToken = tokens?.find(token => token.c === 'int');
+  check(result, 'int is highlighted as a type', intToken?.t.includes('support.type.builtin.dafny') === true, intToken?.t);
+
   // dafny-lsp runs next to the Dafny server. Its symbols must not reach the Testing view.
   check(result, 'dafny-lsp running', runtime.dafnyLsp?.isRunning() === true, runtime.dafnyLsp?.isRunning());
   const statement = hostDocument.positionAt(hostDocument.getText().indexOf('y := x + x'));

@@ -1,12 +1,14 @@
 # Dafny for Visual Studio Code (dafny-lsp)
 
 This is [dafny-lang/ide-vscode](https://github.com/dafny-lang/ide-vscode) 3.5.4 (commit
-`c3461c4`) with two additions:
+`c3461c4`) with these changes:
 
 - It also runs dafny-lsp, the Rust server in this repository, for completion, navigation, hover,
   rename and symbols (`src/language/dafnyLspClient.ts`). The Dafny language server still does
   diagnostics and verification, so dafny-lsp runs with diagnostics off. The extension uses the
   dafny-lsp binary bundled in the `.vsix`. Set `dafny-lsp.serverPath` to use another one.
+  Syntax highlighting and the editing rules (identifiers with `'` and `?`, indentation) also
+  come from dafny-lsp's grammar and language configuration, not the official extension's.
 - Live Share guests get the verification tree, gutter and status bar (see below).
 
 Its extension id is `rafesymonds.dafny-lsp`. It will not start while the official extension

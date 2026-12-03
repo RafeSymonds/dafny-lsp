@@ -123,8 +123,8 @@
     "grammars": [
       {
         "language": "dafny",
-        "scopeName": "text.dfy.dafny",
-        "path": "./syntaxes/Dafny.tmLanguage"
+        "scopeName": "source.dafny",
+        "path": "./syntaxes/dafny.tmLanguage.json"
       }
     ],
     "configuration": {
